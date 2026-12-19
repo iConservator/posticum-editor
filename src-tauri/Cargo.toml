@@ -1,0 +1,38 @@
+[package]
+name = "posticum-editor"
+version = "0.1.0"
+description = "Posticum Editor: редактор дописів вікі Posticum через GitHub"
+authors = ["Posticum"]
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/iConservator/posticum-editor"
+
+[lib]
+# Суфікс _lib потрібен, щоб назва бібліотеки не збігалася з назвою програми (cargo#8519 на Windows).
+name = "posticum_editor_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+serde_json = "1"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-process = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# rustls замість OpenSSL: менше системних залежностей на Linux.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Токен GitHub живе в сховищі ключів системи: Credential Manager на Windows, Secret Service на Linux.
+keyring = { version = "3", features = ["windows-native", "sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

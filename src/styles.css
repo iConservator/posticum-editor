@@ -1,0 +1,36 @@
+@import "tailwindcss";
+@import "@posticum/markup/styles.css";
+
+/* Ті самі кольори, що й на сайті-шаблоні: перегляд допису виглядає як на сайті. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #141515);
+  --ink: light-dark(#151616, #ecedec);
+  --mute: light-dark(#626665, #9a9f9d);
+  --line: light-dark(#dcdfde, #313434);
+  --fill: light-dark(#f4f5f5, #1c1e1e);
+  --mark: light-dark(#cf3714, #ff7350);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-mute: var(--mute);
+  --color-line: var(--line);
+  --color-fill: var(--fill);
+  --color-mark: var(--mark);
+  --font-sans: system-ui, "Segoe UI", sans-serif;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--bg); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+
+.btn { display: inline-flex; align-items: center; gap: 0.5rem; height: 2.25rem; padding: 0 0.875rem; border-radius: 8px; border: 1px solid var(--line); font-size: 0.875rem; font-weight: 500; cursor: pointer; transition: border-color 150ms, color 150ms; }
+.btn:hover:not(:disabled) { border-color: var(--mark); color: var(--mark); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn-primary { background: var(--mark); border-color: var(--mark); color: #fff; }
+.btn-primary:hover:not(:disabled) { color: #fff; filter: brightness(1.08); }
+.side-item { display: block; width: 100%; text-align: left; padding: 0.375rem 0.75rem; border-radius: 6px; font-size: 0.875rem; cursor: pointer; }
+.side-item:hover { background: var(--fill); }
+.side-item[aria-current="true"] { background: var(--fill); color: var(--mark); font-weight: 500; }
