@@ -1,5 +1,5 @@
 {
   "$comment": "Налаштування GitHub App для входу. Значення публічні, тож файл можна тримати в git. Змінні середовища POSTICUM_GITHUB_CLIENT_ID і POSTICUM_GITHUB_APP_SLUG мають перевагу. Після зміни перезберіть програму.",
   "githubClientId": "Iv23lib5pid95DuvoqOT",
-  "githubAppSlug": "posticum"
+  "githubAppSlug": "posticumapp"
 }
