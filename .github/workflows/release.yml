@@ -1,6 +1,6 @@
 name: Реліз Posticum Editor
 
-# Тег editor-vX.Y.Z (версія з apps/editor/src-tauri/tauri.conf.json) збирає інсталятори
+# Тег vX.Y.Z (версія з src-tauri/tauri.conf.json) збирає інсталятори
 # для Windows і Linux та публікує реліз разом із latest.json для автооновлення.
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: apps/editor/src-tauri -> target
+          workspaces: src-tauri -> target
       - name: Системні бібліотеки (Linux)
         if: matrix.platform == 'ubuntu-22.04'
         run: |
