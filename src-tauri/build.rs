@@ -5,6 +5,9 @@ use std::{env, fs, path::Path};
 fn main() {
     let file = Path::new("../posticum.config.json");
     println!("cargo:rerun-if-changed={}", file.display());
+    // Іконку вікна й файлу вшиває tauri_build і generate_context!, але самі вони зміну іконок не відстежують:
+    // без цього рядка кешована збірка лишає стару іконку.
+    println!("cargo:rerun-if-changed=icons");
     println!("cargo:rerun-if-env-changed=POSTICUM_GITHUB_CLIENT_ID");
     println!("cargo:rerun-if-env-changed=POSTICUM_GITHUB_APP_SLUG");
 

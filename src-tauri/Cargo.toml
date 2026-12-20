@@ -1,6 +1,6 @@
 [package]
 name = "posticum-editor"
-version = "0.1.3"
+version = "0.1.4"
 description = "Posticum Editor: редактор дописів вікі Posticum через GitHub"
 authors = ["Posticum"]
 edition = "2024"
