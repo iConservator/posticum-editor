@@ -29,9 +29,9 @@ export function UpdateBanner() {
   }
 
   return (
-    <div className="flex items-center gap-3 bg-fill px-4 py-2 text-sm">
-      <span>Доступна версія {update.version}</span>
-      <button type="button" className="btn ml-auto" disabled={!!progress} onClick={install}>
+    <div className="update-bar">
+      <span>Доступна нова версія <b>{update.version}</b></span>
+      <button type="button" className="btn btn-primary ml-auto" disabled={!!progress} onClick={install}>
         {progress || "Оновити"}
       </button>
     </div>

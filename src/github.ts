@@ -23,7 +23,54 @@ const raw = (path: string) => invoke<ArrayBuffer>("api_raw", { path });
 /** Шлях у репозиторії для адреси API: кожна частина кодується окремо. */
 export const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
-export type Repo = { full_name: string; default_branch: string; private: boolean; html_url: string };
+export type Repo = {
+  full_name: string;
+  name: string;
+  default_branch: string;
+  private: boolean;
+  html_url: string;
+  description: string | null;
+  pushed_at: string | null;
+  owner: { login: string; avatar_url: string; type?: "User" | "Organization" };
+  /** Права поточного користувача в репозиторії. */
+  permissions?: { admin: boolean; maintain?: boolean; push: boolean; triage?: boolean; pull: boolean };
+};
+
+export type User = { login: string; name: string | null; avatar_url: string; html_url: string };
+export type Collaborator = { login: string; avatar_url: string; html_url: string; role_name: string };
+
+/** Профіль користувача, від імені якого працює програма. */
+export const me = () => api<User>("GET", "/user");
+
+/** Люди з доступом до репозиторію. Потрібні права на запис; без них GitHub відмовляє. */
+export const collaborators = (repo: Repo) =>
+  api<Collaborator[]>("GET", `/repos/${repo.full_name}/collaborators?per_page=100`);
+
+/** Дозвіл, який GitHub приймає під час запрошення чи зміни ролі. */
+export type Permission = "pull" | "triage" | "push" | "maintain" | "admin";
+export type Invitation = { id: number; invitee: { login: string; avatar_url: string; html_url: string } | null; permissions: string; created_at: string };
+export type Installation = { id: number; html_url: string; account: { login: string }; permissions: Record<string, string> };
+
+/** Профіль за логіном; null, якщо такого користувача немає. */
+export const findUser = (login: string) =>
+  api<User>("GET", `/users/${encodeURIComponent(login)}`).catch((e) => (/404/.test(String(e)) ? null : Promise.reject(e)));
+
+/** Запрошує людину або змінює роль наявного учасника. */
+export const setCollaborator = (repo: Repo, login: string, permission: Permission) =>
+  api<Invitation | null>("PUT", `/repos/${repo.full_name}/collaborators/${encodeURIComponent(login)}`, { permission });
+export const removeCollaborator = (repo: Repo, login: string) =>
+  api<null>("DELETE", `/repos/${repo.full_name}/collaborators/${encodeURIComponent(login)}`);
+export const invitations = (repo: Repo) => api<Invitation[]>("GET", `/repos/${repo.full_name}/invitations?per_page=100`);
+export const updateInvitation = (repo: Repo, id: number, permissions: Permission) =>
+  api<Invitation>("PATCH", `/repos/${repo.full_name}/invitations/${id}`, { permissions });
+export const cancelInvitation = (repo: Repo, id: number) => api<null>("DELETE", `/repos/${repo.full_name}/invitations/${id}`);
+
+/** Встановлення застосунку для власника репозиторію: з нього видно, які дозволи дав власник. */
+export async function installationFor(repo: Repo): Promise<Installation | null> {
+  const { installations } = await api<{ installations: Installation[] }>("GET", "/user/installations?per_page=100");
+  return installations.find((i) => i.account.login.toLowerCase() === repo.owner.login.toLowerCase()) ?? null;
+}
+
 export type TreeItem = { path: string; type: "blob" | "tree"; sha: string };
 
 /** Репозиторії, до яких користувач дав доступ застосунку (встановлення GitHub App). */
@@ -64,6 +111,20 @@ export async function writeFile(repo: Repo, path: string, text: string, message:
   const res = await api<{ content: { sha: string } }>("PUT", `/repos/${repo.full_name}/contents/${encodePath(path)}`, {
     message,
     content: toBase64(text),
+    branch: repo.default_branch,
+    ...(sha && { sha }),
+  });
+  return res.content.sha;
+}
+
+/** Файл із байтами (фото) одним комітом. sha потрібен, лише коли файл замінюється. */
+export async function writeBytes(repo: Repo, path: string, bytes: ArrayBuffer, message: string, sha?: string): Promise<string> {
+  let s = "";
+  const view = new Uint8Array(bytes);
+  for (let i = 0; i < view.length; i += 0x8000) s += String.fromCharCode(...view.subarray(i, i + 0x8000));
+  const res = await api<{ content: { sha: string } }>("PUT", `/repos/${repo.full_name}/contents/${encodePath(path)}`, {
+    message,
+    content: btoa(s),
     branch: repo.default_branch,
     ...(sha && { sha }),
   });

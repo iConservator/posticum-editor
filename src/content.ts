@@ -43,3 +43,13 @@ export function sections(items: TreeItem[]): Section[] {
 
 /** Вступ на головній сайту (перша вкладка шкали), якщо він є. */
 export const homePage = (items: TreeItem[]) => items.find((i) => i.type === "blob" && i.path === `${ROOT}/index.md`)?.path ?? null;
+
+/** Файли самого сайту, які зручно правити з програми. Кожен може бути відсутнім. */
+export function siteFiles(items: TreeItem[]) {
+  const has = (p: string) => items.some((i) => i.type === "blob" && i.path === p);
+  return {
+    home: has(`${ROOT}/index.md`) ? `${ROOT}/index.md` : null,
+    config: has("src/site.config.ts") ? "src/site.config.ts" : null,
+    logo: items.find((i) => i.type === "blob" && /^public\/(logo|avatar)\.(png|jpe?g|webp|avif|svg)$/i.test(i.path))?.path ?? null,
+  };
+}

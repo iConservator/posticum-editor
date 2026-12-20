@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
-import { config, session, signOut, type Config, type Repo } from "./github";
+import { config, me, session, signOut, type Config, type Repo, type User } from "./github";
 import { Login } from "./screens/login";
 import { Repos } from "./screens/repos";
 import { Workspace } from "./screens/workspace";
+import { Brand, Skeleton } from "./ui";
 import { UpdateBanner } from "./updater";
+
+export type Account = { login: string; user: User | null; installUrl: string; signOut: () => void };
 
 export default function App() {
   const [cfg, setCfg] = useState<Config | null>(null);
   const [login, setLogin] = useState<string | null | undefined>(undefined);
+  const [user, setUser] = useState<User | null>(null);
   const [repo, setRepo] = useState<Repo | null>(null);
 
   useEffect(() => {
@@ -15,26 +19,47 @@ export default function App() {
     session().then(setLogin);
   }, []);
 
-  if (!cfg || login === undefined) return null;
+  useEffect(() => {
+    setUser(null);
+    if (login) me().then(setUser, () => {});
+  }, [login]);
+
+  if (!cfg || login === undefined)
+    return (
+      <div className="grid h-full place-items-center">
+        <div className="flex flex-col items-center gap-4 screen-in">
+          <Brand />
+          <Skeleton className="h-1 w-24" />
+        </div>
+      </div>
+    );
+
+  const account: Account | null = login
+    ? {
+        login,
+        user,
+        installUrl: cfg.install_url,
+        signOut: () =>
+          void signOut().then(() => {
+            setRepo(null);
+            setLogin(null);
+          }),
+      }
+    : null;
+
+  // key: кожен екран з'являється власною анімацією, а не підмінює вміст попереднього.
+  const screen = !account ? "login" : repo ? `repo:${repo.full_name}` : "repos";
 
   return (
     <div className="flex h-full flex-col">
       <UpdateBanner />
-      <div className="min-h-0 flex-1">
-        {!login ? (
+      <div key={screen} className="screen-in min-h-0 flex-1">
+        {!account ? (
           <Login ready={cfg.ready} onDone={setLogin} />
         ) : repo ? (
-          <Workspace repo={repo} login={login} onBack={() => setRepo(null)} />
+          <Workspace repo={repo} account={account} onBack={() => setRepo(null)} />
         ) : (
-          <>
-            <Repos installUrl={cfg.install_url} onPick={setRepo} />
-            <p className="pb-6 text-center text-sm text-mute">
-              Ви увійшли як {login}.{" "}
-              <button type="button" className="underline" onClick={() => signOut().then(() => setLogin(null))}>
-                Вийти
-              </button>
-            </p>
-          </>
+          <Repos account={account} onPick={setRepo} />
         )}
       </div>
     </div>

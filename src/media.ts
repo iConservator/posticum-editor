@@ -67,6 +67,27 @@ export function useMedia(repo: Repo) {
     [repo],
   );
 
+  /** Файл замінено або додано: наступний get() завантажить свіжу версію. */
+  const forget = useCallback((path: string) => {
+    const hit = cache.current.get(path);
+    if (typeof hit === "object") URL.revokeObjectURL(hit.src);
+    cache.current.delete(path);
+    setVersion((v) => v + 1);
+  }, []);
+
+  /** Стан без помилки: для мініатюр, де відсутній файл не має ламати весь список. */
+  const peek = useCallback(
+    (path: string): Item | "loading" | "error" => {
+      try {
+        const it = get(path);
+        return it.src === PLACEHOLDER ? "loading" : it;
+      } catch {
+        return "error";
+      }
+    },
+    [get],
+  );
+
   // version змінюється, коли довантажилося фото: перегляд перемальовується.
-  return { get, version };
+  return { get, peek, forget, version };
 }
