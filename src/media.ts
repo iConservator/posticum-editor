@@ -4,6 +4,32 @@ import { readBytes, type Repo } from "./github";
 type Item = { src: string; width: number; height: number };
 const PLACEHOLDER = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
 
+/** Тип файлу за розширенням: без нього вебвікно не показує SVG, а AVIF і WebP можуть не розпізнатися. */
+const TYPES: Record<string, string> = {
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  avif: "image/avif",
+  gif: "image/gif",
+};
+const typeOf = (path: string) => TYPES[path.split(".").pop()?.toLowerCase() ?? ""] ?? "";
+
+/** Розміри фото. SVG не розбирається через createImageBitmap, тому його міряє звичайний <img>. */
+async function sizeOf(blob: Blob, src: string) {
+  const bitmap = await createImageBitmap(blob).catch(() => null);
+  if (bitmap) {
+    const size = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    return size;
+  }
+  const img = new Image();
+  img.src = src;
+  await img.decode().catch(() => {});
+  return { width: img.naturalWidth, height: img.naturalHeight };
+}
+
 /**
  * Фото з репозиторію для перегляду: завантажуються через API (працює й для приватних), живуть у пам'яті як blob:.
  * get() повертає фото одразу, якщо воно вже є, інакше заглушку й починає завантаження.
@@ -29,10 +55,9 @@ export function useMedia(repo: Repo) {
         cache.current.set(path, "loading");
         readBytes(repo, path)
           .then(async (bytes) => {
-            const blob = new Blob([bytes]);
-            const bitmap = await createImageBitmap(blob).catch(() => null);
-            cache.current.set(path, { src: URL.createObjectURL(blob), width: bitmap?.width ?? 0, height: bitmap?.height ?? 0 });
-            bitmap?.close();
+            const blob = new Blob([bytes], { type: typeOf(path) });
+            const src = URL.createObjectURL(blob);
+            cache.current.set(path, { src, ...(await sizeOf(blob, src)) });
           })
           .catch(() => cache.current.set(path, "error"))
           .finally(() => setVersion((v) => v + 1));
