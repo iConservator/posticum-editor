@@ -71,7 +71,7 @@ export async function installationFor(repo: Repo): Promise<Installation | null> 
   return installations.find((i) => i.account.login.toLowerCase() === repo.owner.login.toLowerCase()) ?? null;
 }
 
-export type TreeItem = { path: string; type: "blob" | "tree"; sha: string };
+export type TreeItem = { path: string; type: "blob" | "tree"; sha: string; mode?: string };
 
 /** Репозиторії, до яких користувач дав доступ застосунку (встановлення GitHub App). */
 export async function repositories(): Promise<Repo[]> {
@@ -82,21 +82,13 @@ export async function repositories(): Promise<Repo[]> {
   return lists.flatMap((l) => l.repositories).sort((a, b) => a.full_name.localeCompare(b.full_name));
 }
 
-export async function tree(repo: Repo): Promise<TreeItem[]> {
-  const res = await api<{ tree: TreeItem[]; truncated: boolean }>(
-    "GET",
-    `/repos/${repo.full_name}/git/trees/${encodeURIComponent(repo.default_branch)}?recursive=1`,
-  );
+export async function tree(repo: Repo, at = repo.default_branch): Promise<TreeItem[]> {
+  const res = await api<{ tree: TreeItem[]; truncated: boolean }>("GET", `/repos/${repo.full_name}/git/trees/${encodeURIComponent(at)}?recursive=1`);
   return res.tree;
 }
 
 const decoder = new TextDecoder();
 const fromBase64 = (b64: string) => decoder.decode(Uint8Array.from(atob(b64.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
-const toBase64 = (text: string) => {
-  let s = "";
-  for (const byte of new TextEncoder().encode(text)) s += String.fromCharCode(byte);
-  return btoa(s);
-};
 
 export async function readFile(repo: Repo, path: string): Promise<{ text: string; sha: string }> {
   const res = await api<{ content: string; sha: string }>(
@@ -106,15 +98,50 @@ export async function readFile(repo: Repo, path: string): Promise<{ text: string
   return { text: fromBase64(res.content), sha: res.sha };
 }
 
-/** Один коміт у гілку за замовчуванням. sha: версія, яку редагували; без неї створюється новий файл. */
-export async function writeFile(repo: Repo, path: string, text: string, message: string, sha?: string): Promise<string> {
-  const res = await api<{ content: { sha: string } }>("PUT", `/repos/${repo.full_name}/contents/${encodePath(path)}`, {
-    message,
-    content: toBase64(text),
-    branch: repo.default_branch,
-    ...(sha && { sha }),
-  });
-  return res.content.sha;
+/** Зміна для коміту. base: версія файлу, яку редагували; null означає новий файл. */
+export type Change = { path: string; text: string; base: string | null };
+
+/** Файли, які тим часом змінилися на GitHub. items: свіже дерево, з якого видно нові версії. */
+export class Conflict extends Error {
+  constructor(
+    public paths: string[],
+    public items: TreeItem[],
+  ) {
+    super(`На GitHub уже інша версія: ${paths.join(", ")}`);
+  }
+}
+
+/**
+ * Публікує всі зміни одним комітом у гілку за замовчуванням: або всі файли разом, або жоден.
+ * Повертає дерево репозиторію після коміту.
+ */
+export async function commitFiles(repo: Repo, changes: Change[], message: string): Promise<TreeItem[]> {
+  const git = `/repos/${repo.full_name}/git`;
+  const branch = `heads/${encodePath(repo.default_branch)}`;
+  for (let attempt = 1; ; attempt++) {
+    const head = await api<{ object: { sha: string } }>("GET", `${git}/ref/${branch}`);
+    const parent = await api<{ tree: { sha: string } }>("GET", `${git}/commits/${head.object.sha}`);
+    const now = await tree(repo, parent.tree.sha);
+    const files = new Map(now.map((i) => [i.path, i]));
+
+    const changed = changes.filter((c) => (files.get(c.path)?.sha ?? null) !== c.base).map((c) => c.path);
+    if (changed.length) throw new Conflict(changed, now);
+
+    const next = await api<{ sha: string }>("POST", `${git}/trees`, {
+      base_tree: parent.tree.sha,
+      tree: changes.map((c) => ({ path: c.path, mode: files.get(c.path)?.mode ?? "100644", type: "blob", content: c.text })),
+    });
+    // Дерево читаємо до перенесення гілки: після нього помилка мережі вже не має виглядати як невдала публікація.
+    const items = await tree(repo, next.sha);
+    const commit = await api<{ sha: string }>("POST", `${git}/commits`, { message, tree: next.sha, parents: [head.object.sha] });
+    try {
+      await api("PATCH", `${git}/refs/${branch}`, { sha: commit.sha, force: false });
+      return items;
+    } catch (e) {
+      // Хтось встиг закомітити між читанням і записом: починаємо зі свіжого стану.
+      if (attempt >= 3 || !/fast.?forward/i.test(String(e))) throw e;
+    }
+  }
 }
 
 /** Файл із байтами (фото) одним комітом. sha потрібен, лише коли файл замінюється. */
