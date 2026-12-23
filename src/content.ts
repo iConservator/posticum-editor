@@ -75,8 +75,6 @@ export const slugify = (title: string) =>
     .slice(0, 60)
     .replace(/-+$/, "");
 
-export const slugOk = (s: string) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s);
-
 /** Наступний номер допису на сторінці: він задає порядок. */
 export const nextNumber = (p: ProductDir) =>
   String(Math.max(0, ...p.posts.map((f) => Number(f.id.match(/^(\d+)-/)?.[1] ?? 0))) + 1).padStart(2, "0");
@@ -86,20 +84,19 @@ export const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-// JSON-рядок є правильним рядком YAML: двокрапки й лапки в назві не зламають шапку.
-const front = (lines: (string | false)[]) => `---\n${lines.filter(Boolean).join("\n")}\n---\n`;
+const front = (lines: string[]) => `---\n${lines.join("\n")}\n---\n`;
 
-export const newSection = (title: string, order: number) => front([`title: ${JSON.stringify(title)}`, `order: ${order}`]);
-export const newPage = (title: string, summary: string, draft: boolean) =>
+/** Заготовки нових файлів: адресу вписують у дереві, решту вже в тексті. */
+export const newSection = (order: number) => front([`title: "Ваша назва"`, `order: ${order}`]);
+export const newPage = () =>
   front([
-    `title: ${JSON.stringify(title)}`,
-    `summary: ${JSON.stringify(summary)}`,
+    `title: "Ваша назва"`,
+    `summary: "Короткий опис для картки"`,
     `date: ${today()}`,
     `cover: ""`,
     `role: ""`,
     "status: active",
     "links: {}",
     "related: []",
-    draft && "draft: true",
-  ]);
-export const newPost = (title: string, draft: boolean) => front([`title: ${JSON.stringify(title)}`, `date: ${today()}`, draft && "draft: true"]) + "\n";
+  ]) + "\nРозкажіть, про що ця сторінка.\n";
+export const newPost = () => front([`title: "Ваша назва"`, `date: ${today()}`]) + "\nВаш текст.\n";

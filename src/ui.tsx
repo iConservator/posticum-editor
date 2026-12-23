@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
 import type { User } from "./github";
 import logo from "./assets/logo.png";
+import { HotkeysDialog } from "./screens/hotkeys";
 
 /* ---------- іконки (лінійні, 24×24, колір від тексту) ---------- */
 
@@ -27,6 +28,9 @@ const paths = {
   upload: "M12 16V4M7 9l5-5 5 5M4 20h16",
   check: "M5 12.5 10 17l9-10",
   close: "M6 6l12 12M18 6 6 18",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2",
+  keyboard: "M4 6h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8",
+  focus: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
 } as const;
 
 export type IconName = keyof typeof paths;
@@ -80,9 +84,10 @@ export function Avatar({ user, size = 32 }: { user: Pick<User, "login" | "avatar
 
 /* ---------- профіль у правому куті ---------- */
 
-/** Аватар-кнопка з меню: хто увійшов, посилання на GitHub, версія та вихід. */
+/** Аватар-кнопка з меню: хто увійшов, посилання на GitHub, гарячі клавіші, версія та вихід. */
 export function ProfileMenu({ user, login, installUrl, onSignOut }: { user: User | null; login: string; installUrl: string; onSignOut: () => void }) {
   const [open, setOpen] = useState(false);
+  const [keys, setKeys] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const v = useVersion();
 
@@ -133,6 +138,17 @@ export function ProfileMenu({ user, login, installUrl, onSignOut }: { user: User
           <button type="button" role="menuitem" className="menu-item" onClick={() => go(installUrl)}>
             <Icon name="key" /> Доступ програми до репозиторіїв
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
+              setKeys(true);
+            }}
+          >
+            <Icon name="keyboard" /> Гарячі клавіші
+          </button>
           <div className="menu-line" />
           <button
             type="button"
@@ -148,6 +164,7 @@ export function ProfileMenu({ user, login, installUrl, onSignOut }: { user: User
           <p className="px-3 pt-1 pb-2.5 text-xs text-mute">Posticum Editor {v && `v${v}`}</p>
         </div>
       )}
+      {keys && <HotkeysDialog onClose={() => setKeys(false)} />}
     </div>
   );
 }

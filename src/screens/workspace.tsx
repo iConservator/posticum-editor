@@ -2,15 +2,23 @@ import { parsePost, type Source } from "@posticum/markup";
 import { Blocks, Rich } from "@posticum/markup/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Account } from "../App";
-import { ROOT, sections, siteFiles, type ProductDir, type Section } from "../content";
-import { isDirty, isNew, dropWith, parentsOf, output, useDrafts, withDrafts, type Doc } from "../drafts";
+import { newPage, newPost, newSection, nextNumber, ROOT, sections, siteFiles, type ProductDir, type Section } from "../content";
+import { isConflict, isDirty, isNew, dropWith, parentsOf, output, useDrafts, withDrafts, type Doc } from "../drafts";
 import { commitFiles, Conflict, tree, writeBytes, type Repo, type TreeItem } from "../github";
+import { useFocusMode, useFocusSync } from "../focus";
+import { inTitle, useBinds, useHotkey } from "../hotkeys";
 import { useMedia } from "../media";
+import { useGuests, type Guest } from "../sections";
 import { Avatar, Brand, Icon, ProfileMenu, Progress, Skeleton, type IconName } from "../ui";
 import { Access } from "./access";
 import { autoMessage, Changes, filesLabel, selection, short } from "./changes";
-import { CreateDialog, type Create } from "./create";
+import { ConfirmPublish } from "./confirm";
+import { NewName, type Create } from "./create";
+import { Crumbs, type Step } from "./crumbs";
+import { Keys } from "./hotkeys";
+import { SectionPicker } from "./section-picker";
 import { MediaView } from "./media-view";
 
 /** Що відкрито в головній частині вікна. */
@@ -19,6 +27,9 @@ export type View =
   | { kind: "media"; title: string; dir: string; files: string[]; single?: boolean }
   | { kind: "changes" }
   | { kind: "access" };
+
+/** Сталий порожній список: новий на кожен рендер запускав би читання описів знову. */
+const NONE: never[] = [];
 
 type Tree = { items: TreeItem[]; list: Section[]; site: ReturnType<typeof siteFiles> };
 
@@ -40,6 +51,50 @@ function fileView(path: string): View {
 /** Коротка назва для вкладки: опис розділу чи сторінки називається їхньою папкою. */
 const tabName = (path: string) => path.replace(/\/(repo|product)\.md$/, "").split("/").pop()!.replace(/\.md$/, "");
 
+/** Сторінки самого сайту: картки в огляді й список у хедері. */
+function siteLinks(site: Tree["site"]): { v: View; icon: IconName; name: string; hint: string }[] {
+  return [
+    ...(site.home ? [{ v: fileView(site.home), icon: "page" as const, name: "Головна сторінка", hint: "Перша вкладка сайту" }] : []),
+    ...(site.config ? [{ v: fileView(site.config), icon: "gear" as const, name: "Налаштування сайту", hint: "Назва, автор, посилання" }] : []),
+    { v: { kind: "media", title: "Логотип", dir: "public", files: site.logo ? [site.logo] : [], single: true }, icon: "photo", name: "Логотип", hint: "Значок у шапці сайту" },
+    { v: { kind: "access" }, icon: "people", name: "Доступ", hint: "Хто може редагувати вікі" },
+  ];
+}
+
+const photosOf = (p: ProductDir): View => ({ kind: "media", title: `Фото: ${p.slug}`, dir: p.dir, files: p.media });
+
+/** Шлях до відкритого: розділ / сторінка / файл, а для сторінок самого сайту один крок. */
+function stepsOf(view: View | null, data: Tree, changes: Doc[], go: (v: View | null) => void): Step[] {
+  const dirty = (path: string) => changes.some((c) => c.path === path);
+  const file = (path: string, label = path.split("/").pop()!) => ({ key: `file:${path}`, label, dirty: dirty(path), open: () => go(fileView(path)) });
+  const at = view?.kind === "file" ? view.path : view?.kind === "media" ? `${view.dir}/` : "";
+  const s = data.list.find((x) => at.startsWith(`${ROOT}/${x.slug}/`));
+  if (!s) {
+    const items = [
+      { key: "welcome", label: "Огляд", open: () => go(null) },
+      ...siteLinks(data.site).map((l) => ({ key: viewKey(l.v), label: l.name, dirty: l.v.kind === "file" && dirty(l.v.path), open: () => go(l.v) })),
+      { key: "changes", label: "Зміни", open: () => go({ kind: "changes" }) },
+    ];
+    const key = viewKey(view);
+    return [{ key, label: items.find((i) => i.key === key)?.label ?? "Огляд", items }];
+  }
+  const p = s.products.find((x) => at.startsWith(`${x.dir}/`));
+  const inside = (dir: string) => changes.some((c) => c.path.startsWith(`${dir}/`));
+  const section: Step = { key: s.slug, label: s.slug, items: data.list.map((x) => ({ key: x.slug, label: x.slug, dirty: inside(`${ROOT}/${x.slug}`), open: () => go(fileView(x.repoMd)) })) };
+  const pages = s.products.map((x) => ({ key: x.slug, label: x.slug, dirty: inside(x.dir), open: () => go(fileView(x.product)) }));
+  if (!p) return [section, { key: viewKey(view), label: at.split("/").pop()!, items: [file(s.repoMd), ...pages] }];
+  const photos = photosOf(p);
+  return [
+    section,
+    { key: p.slug, label: p.slug, items: pages },
+    {
+      key: viewKey(view),
+      label: view?.kind === "media" ? "Фото" : at.split("/").pop()!,
+      items: [file(p.product), { key: viewKey(photos), label: "Фото", open: () => go(photos) }, ...p.posts.map((x) => file(x.path))],
+    },
+  ];
+}
+
 /** Робоче місце: навігація по вікі зліва, текст і перегляд «як на сайті» справа. */
 export function Workspace({ repo, account, onBack }: { repo: Repo; account: Account; onBack: () => void }) {
   const [remote, setRemote] = useState<TreeItem[] | null>(null);
@@ -50,9 +105,11 @@ export function Workspace({ repo, account, onBack }: { repo: Repo; account: Acco
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
-  const [creating, setCreating] = useState<Create | null>(null);
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
+  /** Місця в хедері, які заповнює редактор: стан файлу й перемикачі вигляду. */
+  const [state, setState] = useState<HTMLElement | null>(null);
+  const [tools, setTools] = useState<HTMLElement | null>(null);
   const media = useMedia(repo);
   const drafts = useDrafts(repo, account.login);
   const { docs, changes, open, refresh } = drafts;
@@ -82,6 +139,8 @@ export function Workspace({ repo, account, onBack }: { repo: Repo; account: Acco
     const items = withDrafts(remote, added ? added.split("\n") : []);
     return { items, list: sections(items), site: siteFiles(items) };
   }, [remote, added]);
+
+  const guests = useGuests(repo, data?.items ?? NONE, data?.list ?? NONE, docs);
 
   const path = view?.kind === "file" ? view.path : null;
   const doc = path ? (docs[path] ?? null) : null;
@@ -133,24 +192,28 @@ export function Workspace({ repo, account, onBack }: { repo: Repo; account: Acco
   );
 
   const picked = useMemo(() => selection(changes, skip).files, [changes, skip]);
-  /** Ctrl+S: у списку змін публікує вибране, у редакторі лише відкритий файл (з описом нової сторінки чи розділу). */
-  const save = useCallback(() => {
-    if (view?.kind === "changes") return publish(picked, message);
-    if (!doc || !dirty) return;
+  /** Що публікувати зараз: у списку змін вибране, у редакторі лише відкритий файл (з описом нової сторінки чи розділу). */
+  const target = useMemo(() => {
+    if (view?.kind === "changes") return { files: picked, message };
+    if (!doc || !dirty) return { files: [], message: "" };
     const need = parentsOf(doc.path, changes);
-    return publish(changes.filter((c) => c.path === doc.path || need.includes(c.path)), "");
-  }, [view, picked, message, doc, dirty, changes, publish]);
+    return { files: changes.filter((c) => c.path === doc.path || need.includes(c.path)), message: "" };
+  }, [view, picked, message, doc, dirty, changes]);
+  /** Файли, про які перепитуємо перед публікацією з клавіатури. */
+  const [asking, setAsking] = useState<typeof target | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") {
-        e.preventDefault();
-        if (!creating) void save();
-      }
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [save, creating]);
+  const binds = useBinds();
+  useHotkey(
+    "publish",
+    () => {
+      if (!target.files.length) return;
+      // Спершу треба вибрати версію: на сторінці змін це видно.
+      if (target.files.some((f) => isConflict(f, remote ?? []))) go({ kind: "changes" });
+      else setAsking(target);
+    },
+    canPush && !busy,
+  );
+  useHotkey("changes", () => go({ kind: "changes" }));
 
   const discard = (d: Doc) => {
     const paths = dropWith(d, changes);
@@ -202,24 +265,21 @@ export function Workspace({ repo, account, onBack }: { repo: Repo; account: Acco
       <Progress on={loading || busy || (!data && !treeError)} />
       <header className="topbar">
         <Brand onClick={onBack} />
-        <span className="text-line">/</span>
-        <span className="flex min-w-0 items-center gap-2">
-          <Avatar user={repo.owner} size={20} />
-          <span className="truncate font-medium">{repo.full_name}</span>
-          {repo.private && <Icon name="lock" className="icon-xs text-mute" />}
-        </span>
-        <div className="ml-auto flex items-center gap-2">
-          <button type="button" className="btn" disabled={!data || !canPush} onClick={() => setCreating(createAt(view))}>
-            <Icon name="plus" /> Створити
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <span className="text-line">/</span>
+          <button type="button" className="crumb crumb-repo" title={`${repo.full_name}: огляд`} onClick={() => go(null)}>
+            <Avatar user={repo.owner} size={20} />
+            <span className="truncate">{repo.name}</span>
+            {repo.private && <Icon name="lock" className="icon-xs" />}
           </button>
+          {data && <Crumbs key={viewKey(view)} steps={stepsOf(view, data, changes, go)} />}
+          <span ref={setState} className="contents" />
+        </div>
+        <div className="flex flex-none items-center gap-2">
+          <span ref={setTools} className="contents" />
           {view?.kind === "file" && (
-            <button type="button" className="btn" disabled={!dirty || busy || !canPush} onClick={save} title="Опублікувати лише цей файл (Ctrl+S)">
-              <Icon name="upload" /> {busy ? "Публікую…" : "Опублікувати файл"}
-            </button>
-          )}
-          {changes.length > 0 && view?.kind !== "changes" && (
-            <button type="button" className="btn btn-primary" onClick={() => go({ kind: "changes" })}>
-              Усі зміни <span className="tabular-nums">{changes.length}</span>
+            <button type="button" className="btn publish" aria-label="Опублікувати файл" disabled={!dirty || busy || !canPush} onClick={() => void publish(target.files, target.message)} title={`Опублікувати лише цей файл${inTitle(binds.publish)}`}>
+              <Icon name="upload" /> <span>{busy ? "Публікую…" : "Опублікувати"}</span>
             </button>
           )}
           <ProfileMenu user={account.user} login={account.login} installUrl={account.installUrl} onSignOut={account.signOut} />
@@ -227,11 +287,30 @@ export function Workspace({ repo, account, onBack }: { repo: Repo; account: Acco
       </header>
 
       <div className="grid min-h-0 flex-1 grid-cols-[17rem_minmax(0,1fr)]">
-        <Sidebar repo={repo} data={data} error={treeError} view={view} changes={changes} onGo={go} onReload={() => reload()} onCreate={canPush ? setCreating : undefined} />
+        <Sidebar
+          repo={repo}
+          data={data}
+          error={treeError}
+          view={view}
+          changes={changes}
+          picked={picked}
+          guests={guests}
+          onDiscard={busy ? undefined : discard}
+          onGo={go}
+          onReload={() => reload()}
+          onCreate={
+            canPush
+              ? (path, text, open) => {
+                  drafts.create(path, text);
+                  if (open) go(fileView(path));
+                }
+              : undefined
+          }
+        />
 
         <main key={viewKey(view)} className="view-in min-h-0 overflow-hidden">
           {!view ? (
-            <Welcome data={data} onGo={go} />
+            <Welcome data={data} changes={changes} onGo={go} />
           ) : view.kind === "changes" ? (
             <Changes
               changes={changes}
@@ -269,38 +348,21 @@ export function Workspace({ repo, account, onBack }: { repo: Repo; account: Acco
               doc={doc}
               error={openError}
               note={note}
-              changes={changes}
+              slots={{ state, tools }}
+              list={data?.list ?? NONE}
+              canPush={canPush}
               media={media}
               onText={(text) => drafts.edit(view.path, text)}
               onUpload={upload}
-              onOpen={(p) => go(fileView(p))}
-              onDiscard={busy ? undefined : discard}
             />
           ) : null}
         </main>
       </div>
-      {creating && data && (
-        <CreateDialog
-          start={creating}
-          list={data.list}
-          onClose={() => setCreating(null)}
-          onCreate={(p, text) => {
-            drafts.create(p, text);
-            setCreating(null);
-            go(fileView(p));
-          }}
-        />
+      {asking && (
+        <ConfirmPublish files={asking.files} message={asking.message} items={data?.items ?? []} onClose={() => setAsking(null)} onConfirm={() => void publish(asking.files, asking.message)} />
       )}
     </div>
   );
-}
-
-/** Місце для нового файлу з того, що зараз відкрито: на сторінці це допис, у розділі сторінка. */
-function createAt(view: View | null): Create {
-  const at = view?.kind === "file" ? view.path : view?.kind === "media" ? `${view.dir}/` : "";
-  const [root, section, page, file] = at.split("/");
-  if (root !== ROOT || page === undefined) return { kind: "post" };
-  return file === undefined ? { kind: "page", section } : { kind: "post", section, page };
 }
 
 /** Ім'я для нового фото: латиниця без пробілів, без збігу з наявними файлами. */
@@ -327,9 +389,12 @@ function Sidebar({
   error,
   view,
   changes,
+  picked,
+  guests,
   onGo,
   onReload,
   onCreate,
+  onDiscard,
 }: {
   repo: Repo;
   data: Tree | null;
@@ -338,9 +403,18 @@ function Sidebar({
   changes: Doc[];
   onGo: (v: View | null) => void;
   onReload: () => void;
+  /** Файли, вибрані для наступного коміту. */
+  picked: Doc[];
+  /** Сторінки з інших розділів, які показуються ще й тут. */
+  guests: Map<string, Guest[]>;
+  onDiscard?: (doc: Doc) => void;
   /** Немає права запису: кнопок створення не показуємо. */
-  onCreate?: (c: Create) => void;
+  onCreate?: (path: string, text: string, open: boolean) => void;
 }) {
+  const binds = useBinds();
+  const [adding, setAdding] = useState<Create | null>(null);
+  /** Кожен новий рядок свій: інакше повторне «+» дістало б уже завершений. */
+  const [turn, setTurn] = useState(0);
   const [shut, setShut] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<Set<string>>(new Set());
   const current = viewKey(view);
@@ -363,56 +437,37 @@ function Sidebar({
     return next;
   };
 
-  const Item = ({ v, icon, children, sub }: { v: View; icon: IconName; children: React.ReactNode; sub?: string }) => (
-    <button type="button" className="nav-item" aria-current={viewKey(v) === current} onClick={() => onGo(v)}>
-      <Icon name={icon} />
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-      {sub && <span className="nav-sub">{sub}</span>}
-      {v.kind === "file" && dirty.has(v.path) && <span className="dot" title="Не опубліковано" />}
-    </button>
-  );
+  const start = (c: Create) => {
+    setTurn((n) => n + 1);
+    setAdding(c);
+    if (c.kind !== "section") setShut((x) => new Set([...x].filter((k) => k !== c.section)));
+    if (c.kind === "post") setOpen((o) => new Set(o).add(`${ROOT}/${c.section}/${c.page}`));
+  };
+  /** Рядок закрито: з адресою файл створюється, без неї нічого не змінюється. */
+  const finish = (c: Create, file: (slug: string) => [string, string]) => (slug: string | null, open: boolean) => {
+    setAdding((now) => (now === c ? null : now));
+    if (slug) onCreate?.(...file(slug), open);
+  };
+
+  // Файли сайту відкриваються з огляду, тож і в навігації вони належать йому.
+  const site = [data?.site.home, data?.site.config];
+  const atHome = !view || view.kind === "access" || (view.kind === "media" && !!view.single) || (view.kind === "file" && site.includes(view.path));
 
   const posts = data?.list.reduce((n, s) => n + s.products.reduce((m, p) => m + p.posts.length, 0), 0) ?? 0;
 
   return (
     <nav className="sidebar" aria-label="Вміст вікі">
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-6">
-        <button type="button" className="nav-item mb-2" aria-current={current === "welcome"} onClick={() => onGo(null)}>
+        <button type="button" className="nav-item mb-2" aria-current={atHome} onClick={() => onGo(null)}>
           <Icon name="home" />
           <span className="flex-1 truncate">Огляд</span>
+          {site.some((p) => p && dirty.has(p)) && <span className="dot" title="Не опубліковано" />}
         </button>
-        {(changes.length > 0 || current === "changes") && (
-          <button type="button" className="nav-item mb-2" aria-current={current === "changes"} onClick={() => onGo({ kind: "changes" })}>
-            <Icon name="upload" />
-            <span className="flex-1 truncate">Зміни</span>
-            <span className="nav-sub">{changes.length}</span>
-          </button>
-        )}
-
-        <p className="nav-group">Сайт</p>
-        {!data && !error && <NavSkeleton rows={3} />}
-        {data && (
-          <>
-            {data.site.home ? (
-              <Item v={{ kind: "file", path: data.site.home, id: "index", title: "Головна сторінка" }} icon="page">Головна сторінка</Item>
-            ) : null}
-            {data.site.config && (
-              <Item v={{ kind: "file", path: data.site.config, id: "config", title: "Налаштування сайту", code: true }} icon="gear">
-                Налаштування сайту
-              </Item>
-            )}
-            <Item v={{ kind: "media", title: "Логотип", dir: "public", files: data.site.logo ? [data.site.logo] : [], single: true }} icon="photo">
-              Логотип
-            </Item>
-            <Item v={{ kind: "access" }} icon="people">Доступ</Item>
-          </>
-        )}
-
         <div className="nav-group flex items-center">
           <span className="flex-1">Розділи</span>
           {data && <span className="font-normal normal-case tracking-normal">{postsLabel(posts)}</span>}
           {data && onCreate && (
-            <button type="button" className="icon-button -my-1 -mr-2 ml-1" title="Новий розділ" aria-label="Новий розділ" onClick={() => onCreate({ kind: "section" })}>
+            <button type="button" className="icon-button -my-1 -mr-2 ml-1" title="Новий розділ" aria-label="Новий розділ" onClick={() => start({ kind: "section" })}>
               <Icon name="plus" className="icon-sm" />
             </button>
           )}
@@ -424,7 +479,7 @@ function Sidebar({
           </div>
         )}
         {!data && !error && <NavSkeleton rows={6} nested />}
-        {data?.list.length === 0 && <p className="px-3 py-2 text-sm text-mute">Розділів ще немає. Створіть перший кнопкою «+».</p>}
+        {data?.list.length === 0 && !adding && <p className="px-3 py-2 text-sm text-mute">Розділів ще немає. Створіть перший кнопкою «+».</p>}
         {data?.list.map((s) => {
           const closed = shut.has(s.slug);
           return (
@@ -437,7 +492,7 @@ function Sidebar({
                   {(closed ? inside(`${ROOT}/${s.slug}`) : dirty.has(s.repoMd)) && <span className="dot" title="Не опубліковано" />}
                 </button>
                 {onCreate && (
-                  <button type="button" className="nav-action" title={`Нова сторінка в «${s.slug}»`} aria-label={`Нова сторінка в «${s.slug}»`} onClick={() => onCreate({ kind: "page", section: s.slug })}>
+                  <button type="button" className="nav-action" title={`Нова сторінка в «${s.slug}»`} aria-label={`Нова сторінка в «${s.slug}»`} onClick={() => start({ kind: "page", section: s.slug })}>
                     <Icon name="plus" className="icon-sm" />
                   </button>
                 )}
@@ -452,7 +507,7 @@ function Sidebar({
                 </button>
               </div>
               <Collapse open={!closed}>
-                {s.products.length === 0 && <p className="nav-empty">Немає сторінок</p>}
+                {s.products.length === 0 && !guests.has(s.slug) && !(adding?.kind === "page" && adding.section === s.slug) && <p className="nav-empty">Немає сторінок</p>}
                 {s.products.map((p) => (
                   <Product
                     key={p.dir}
@@ -461,16 +516,79 @@ function Sidebar({
                     current={current}
                     dirty={dirty}
                     changed={inside(p.dir)}
-                    onCreate={onCreate && (() => onCreate({ kind: "post", section: s.slug, page: p.slug }))}
+                    onCreate={onCreate && (() => start({ kind: "post", section: s.slug, page: p.slug }))}
+                    adding={
+                      adding?.kind === "post" && adding.section === s.slug && adding.page === p.slug ? (
+                        <NewName key={turn} label={`Адреса нового допису в «${p.slug}»`} prefix={`${nextNumber(p)}-`} onDone={finish(adding, (slug) => [`${p.dir}/${nextNumber(p)}-${slug}.md`, newPost()])} />
+                      ) : null
+                    }
                     onToggle={() => setOpen((x) => toggle(x, p.dir))}
                     onGo={onGo}
                   />
                 ))}
+                {guests.get(s.slug)?.map(({ page, home }) => (
+                  <button
+                    key={page.dir}
+                    type="button"
+                    className="nav-toggle nav-guest"
+                    title={`Лежить у розділі «${home}», а картка показується й тут`}
+                    onClick={() => onGo(fileView(page.product))}
+                  >
+                    <Icon name="link" className="icon-sm" />
+                    <span className="min-w-0 truncate">{page.slug}</span>
+                    <span className="nav-sub ml-auto truncate">{home}</span>
+                  </button>
+                ))}
+                {adding?.kind === "page" && adding.section === s.slug && (
+                  <NewName
+                    key={turn}
+                    label={`Адреса нової сторінки в «${s.slug}»`}
+                    problem={(slug) => (s.products.some((p) => p.slug === slug) ? "Така сторінка вже є." : "")}
+                    onDone={finish(adding, (slug) => [`${ROOT}/${s.slug}/${slug}/product.md`, newPage()])}
+                  />
+                )}
               </Collapse>
             </section>
           );
         })}
+        {data && adding?.kind === "section" && (
+          <NewName
+            key={turn}
+            folder
+            label="Адреса нового розділу"
+            problem={(slug) => (data.list.some((s) => s.slug === slug) ? "Такий розділ уже є." : slug === "media" ? "Адреса «media» зайнята: там лежать фото сайту." : "")}
+            onDone={finish(adding, (slug) => [`${ROOT}/${slug}/repo.md`, newSection(data.list.length + 1)])}
+          />
+        )}
       </div>
+      {(changes.length > 0 || current === "changes") && (
+        <section className="commit" aria-label="Файли для коміту">
+          <button type="button" className="nav-item" aria-current={current === "changes"} title={`Перейти до змін${inTitle(binds.changes)}`} onClick={() => onGo({ kind: "changes" })}>
+            <Icon name="upload" />
+            <span className="flex-1 truncate">Зміни</span>
+            <span className="nav-sub">{picked.length === changes.length ? changes.length : `${picked.length} з ${changes.length}`}</span>
+          </button>
+          <ul>
+            {changes.map((c) => {
+              const out = !picked.includes(c);
+              return (
+                <li key={c.path} className="commit-file" data-out={out || undefined}>
+                  <button type="button" title={out ? `${c.path}: не вибрано для коміту` : c.path} aria-current={current === `file:${c.path}`} onClick={() => onGo(fileView(c.path))}>
+                    <span className="commit-mark" title={isNew(c) ? "Новий файл" : "Змінено"}>{isNew(c) ? "+" : "~"}</span>
+                    <span className="truncate">{tabName(c.path)}</span>
+                    <span className="commit-dir">{short(c.path).split("/").slice(0, -1).pop() === tabName(c.path) ? "опис" : short(c.path).split("/").slice(0, -1).pop()}</span>
+                  </button>
+                  {onDiscard && (
+                    <button type="button" className="commit-drop" title={isNew(c) ? "Прибрати новий файл" : "Скасувати правки"} aria-label={`Скасувати зміни в ${short(c.path)}`} onClick={() => onDiscard(c)}>
+                      <Icon name="close" className="icon-xs" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       <div className="flex items-center gap-2 border-t border-line px-4 py-2 text-xs text-mute">
         <button type="button" className="link flex items-center gap-1.5" onClick={onReload} disabled={!data && !error}>
           <Icon name="refresh" className="icon-xs" /> Оновити
@@ -492,6 +610,7 @@ function Product({
   onToggle,
   onGo,
   onCreate,
+  adding,
 }: {
   p: ProductDir;
   open: boolean;
@@ -501,30 +620,38 @@ function Product({
   onToggle: () => void;
   onGo: (v: View) => void;
   onCreate?: () => void;
+  /** Рядок нового допису, коли його саме вписують тут. */
+  adding: React.ReactNode;
 }) {
   const desc: View = { kind: "file", path: p.product, id: "product", title: `Сторінка «${p.slug}»` };
-  const photos: View = { kind: "media", title: `Фото: ${p.slug}`, dir: p.dir, files: p.media };
+  const photos = photosOf(p);
   const here = current.startsWith(`file:${p.dir}/`) || current.startsWith(`media:${p.dir}:`);
   return (
     <div className="nav-product" data-here={here || undefined}>
-      <button type="button" className="nav-toggle" aria-expanded={open} onClick={onToggle}>
-        <Icon name="chevron" className="icon-sm nav-chevron" />
-        <span className="min-w-0 flex-1 truncate">{p.slug}</span>
-        {!open && changed && <span className="dot" title="Не опубліковано" />}
-        <span className="nav-sub">{p.posts.length}</span>
-      </button>
+      <div className="nav-row">
+        <button type="button" className="nav-toggle" aria-expanded={open} onClick={onToggle}>
+          <Icon name="chevron" className="icon-sm nav-chevron" />
+          <span className="min-w-0 flex-1 truncate">{p.slug}</span>
+          {(open ? dirty.has(p.product) : changed) && <span className="dot" title="Не опубліковано" />}
+        </button>
+        <span className="nav-sub nav-count">{p.posts.length}</span>
+        {onCreate && (
+          <button type="button" className="nav-action" title={`Новий допис у «${p.slug}»`} aria-label={`Новий допис у «${p.slug}»`} onClick={onCreate}>
+            <Icon name="plus" className="icon-sm" />
+          </button>
+        )}
+        <button type="button" className="nav-action" title="Опис сторінки (product.md)" aria-label={`Опис сторінки «${p.slug}»`} aria-current={viewKey(desc) === current} onClick={() => onGo(desc)}>
+          <Icon name="text" className="icon-sm" />
+        </button>
+      </div>
       <Collapse open={open}>
         <div className="nav-tools">
-          <button type="button" className="tool" aria-current={viewKey(desc) === current} onClick={() => onGo(desc)}>
-            <Icon name="text" className="icon-sm" /> Опис
-            {dirty.has(p.product) && <span className="dot" title="Не опубліковано" />}
-          </button>
           <button type="button" className="tool" aria-current={viewKey(photos) === current} onClick={() => onGo(photos)}>
             <Icon name="photo" className="icon-sm" /> Фото <span className="text-mute">{p.media.length}</span>
           </button>
         </div>
         <ul className="nav-posts">
-          {p.posts.length === 0 && <li className="nav-empty">Дописів поки немає</li>}
+          {p.posts.length === 0 && !adding && <li className="nav-empty">Дописів поки немає</li>}
           {p.posts.map((f) => {
             const v: View = { kind: "file", path: f.path, id: f.id, title: f.id };
             return (
@@ -536,13 +663,7 @@ function Product({
               </li>
             );
           })}
-          {onCreate && (
-            <li>
-              <button type="button" className="nav-post nav-new" onClick={onCreate}>
-                <Icon name="plus" className="icon-xs" /> Новий допис
-              </button>
-            </li>
-          )}
+          {adding && <li>{adding}</li>}
         </ul>
       </Collapse>
     </div>
@@ -570,18 +691,16 @@ function NavSkeleton({ rows, nested = false }: { rows: number; nested?: boolean 
 
 /* ---------- огляд ---------- */
 
-function Welcome({ data, onGo }: { data: Tree | null; onGo: (v: View) => void }) {
-  const stats = data && {
-    sections: data.list.length,
-    pages: data.list.reduce((n, s) => n + s.products.length, 0),
-    posts: data.list.reduce((n, s) => n + s.products.reduce((m, p) => m + p.posts.length, 0), 0),
-    photos: data.list.reduce((n, s) => n + s.products.reduce((m, p) => m + p.media.length, 0), 0),
-  };
+function Welcome({ data, changes, onGo }: { data: Tree | null; changes: Doc[]; onGo: (v: View) => void }) {
+  const binds = useBinds();
+  const links = data ? siteLinks(data.site) : [];
+  const products = data?.list.flatMap((s) => s.products);
+  const sum = (n: (p: ProductDir) => number) => products?.reduce((m, p) => m + n(p), 0);
   const cards: [string, number | undefined][] = [
-    ["Розділи", stats?.sections],
-    ["Сторінки", stats?.pages],
-    ["Дописи", stats?.posts],
-    ["Фото", stats?.photos],
+    ["Розділи", data?.list.length],
+    ["Сторінки", products?.length],
+    ["Дописи", sum((p) => p.posts.length)],
+    ["Фото", sum((p) => p.media.length)],
   ];
   return (
     <div className="h-full overflow-y-auto">
@@ -598,28 +717,29 @@ function Welcome({ data, onGo }: { data: Tree | null; onGo: (v: View) => void })
             </div>
           ))}
         </div>
-        {data?.site.home && (
-          <button
-            type="button"
-            className="shortcut mt-8 rise"
-            style={{ "--i": 6 } as React.CSSProperties}
-            onClick={() => onGo({ kind: "file", path: data.site.home!, id: "index", title: "Головна сторінка" })}
-          >
-            <Icon name="page" />
-            <span className="flex-1">
-              <span className="block font-medium">Головна сторінка</span>
-              <span className="block text-sm text-mute">Перша вкладка сайту: content/index.md</span>
-            </span>
-            <Icon name="chevron" />
-          </button>
-        )}
+        <h2 className="mt-10 font-medium rise" style={{ "--i": 6 } as React.CSSProperties}>Сайт</h2>
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          {!data && Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="block h-[4.75rem] rounded-[14px]" />)}
+          {links.map(({ v, icon, name, hint }, i) => (
+            <button key={name} type="button" className="shortcut rise" style={{ "--i": i + 6 } as React.CSSProperties} onClick={() => onGo(v)}>
+              <Icon name={icon} />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">{name}</span>
+                <span className="block truncate text-sm text-mute">{hint}</span>
+              </span>
+              {v.kind === "file" && changes.some((c) => c.path === v.path) && <span className="dot" title="Не опубліковано" />}
+              <Icon name="chevron" />
+            </button>
+          ))}
+        </div>
         <div className="mt-8 rounded-[14px] border border-line p-5 text-sm leading-relaxed text-mute rise" style={{ "--i": 7 } as React.CSSProperties}>
           <p className="font-medium text-ink">Підказки</p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li><kbd>Ctrl</kbd>+<kbd>S</kbd> публікує відкритий файл, а на сторінці «Зміни» всі вибрані.</li>
-            <li>«Створити» додає допис, сторінку чи розділ. На GitHub вони з'являться після публікації.</li>
+            {binds.publish && <li><Keys combo={binds.publish} /> публікує відкритий файл, а на сторінці «Зміни» всі вибрані. Програма спершу перепитає.</li>}
+            {binds.focus && <li><Keys combo={binds.focus} /> вмикає режим фокусу: перегляд гортається разом із текстом і показує, де стоїть курсор. Клавіші змінюються в меню профілю.</li>}
+            <li>Наведіть курсор на розділ чи сторінку: «+» додає новий елемент усередину, а кнопка поруч відкриває опис. Впишіть адресу й натисніть <kbd>Enter</kbd>.</li>
             <li>Фото можна вставити з буфера або перетягнути прямо в поле тексту: воно одразу завантажиться на GitHub поруч із дописом.</li>
-            <li>Крапка біля назви в навігації означає неопубліковані зміни.</li>
+            <li>Крапка біля назви означає неопубліковані зміни. Самі файли перелічено внизу бічної панелі.</li>
           </ul>
         </div>
       </div>
@@ -635,34 +755,36 @@ function Editor({
   doc,
   error,
   note,
-  changes,
+  slots,
+  list,
+  canPush,
   media,
   onText,
   onUpload,
-  onOpen,
-  onDiscard,
 }: {
   repo: Repo;
   view: Extract<View, { kind: "file" }>;
   doc: Doc | null;
   error: string;
   note: { text: string; bad?: boolean } | null;
-  changes: Doc[];
+  slots: { state: HTMLElement | null; tools: HTMLElement | null };
+  list: Section[];
+  canPush: boolean;
   media: ReturnType<typeof useMedia>;
   onText: (t: string) => void;
   onUpload: (dir: string, files: File[]) => Promise<string[]>;
-  onOpen: (path: string) => void;
-  onDiscard?: (doc: Doc) => void;
 }) {
   const dirty = !!doc && isDirty(doc);
   const now = useRef("");
   now.current = doc?.text ?? "";
-  const here = useRef<HTMLButtonElement>(null);
-  // void: у нових Chromium scrollIntoView повертає проміс, а React чекає тут лише функцію очищення.
-  useEffect(() => void here.current?.scrollIntoView({ block: "nearest", inline: "nearest" }), []);
   const [tab, setTab] = useState<"text" | "view">("text");
   const area = useRef<HTMLTextAreaElement>(null);
+  const pane = useRef<HTMLElement>(null);
+  const [focus, toggleFocus] = useFocusMode();
+  const binds = useBinds();
   const dir = view.path.slice(0, view.path.lastIndexOf("/"));
+  /** Розділ сторінки, коли відкрито саме її опис. */
+  const home = view.path.startsWith(`${ROOT}/`) && view.path.endsWith("/product.md") ? view.path.split("/")[1] : "";
 
   // Розбір за тими самими правилами, що й на сайті. Помилка показується замість перегляду, а не зупиняє роботу.
   const preview = useMemo(() => {
@@ -674,13 +796,16 @@ function Editor({
       video: (file) => `https://raw.githubusercontent.com/${repo.full_name}/${encodeURIComponent(repo.default_branch)}/${dir}/${encodeURIComponent(file)}`,
     };
     try {
-      return { post: parsePost(from, view.id, doc.text), error: "" };
+      return { from, post: parsePost(from, view.id, doc.text), error: "" };
     } catch (e) {
-      return { post: null, error: (e as Error).message.split("\n")[0] };
+      return { from, post: null, error: (e as Error).message.split("\n")[0] };
     }
     // media.version: перемалювати, коли довантажилося фото.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.text, doc?.path, media.version, view, repo]);
+
+  useHotkey("focus", toggleFocus, !!doc && !view.code);
+  useFocusSync(focus && !view.code, area, pane, doc?.text ?? "", preview);
 
   async function addPhotos(files: File[]) {
     const images = files.filter((f) => f.type.startsWith("image/"));
@@ -697,54 +822,36 @@ function Editor({
     onText(before + insert + text.slice(at));
   }
 
-  const crumbs = short(view.path).split("/");
-
   return (
     <div className="flex h-full flex-col">
-      {changes.length > 0 && (
-        <nav className="filebar" aria-label="Неопубліковані файли">
-          {changes.map((c) => (
-            <button
-              key={c.path}
-              type="button"
-              className="file-tab"
-              title={c.path}
-              aria-current={c.path === view.path}
-              ref={c.path === view.path ? here : undefined}
-              onClick={() => c.path !== view.path && onOpen(c.path)}
-            >
-              <span className="truncate">{tabName(c.path)}</span>
-              <span className="dot" />
+      {slots.state &&
+        doc &&
+        createPortal(
+          <span className={`chip ml-1 ${dirty ? "chip-mark" : ""}`}>
+            {dirty ? (isNew(doc) ? "Новий файл" : "Не опубліковано") : preview?.post?.hidden ? "Чернетка" : "Опубліковано"}
+          </span>,
+          slots.state,
+        )}
+      {slots.tools &&
+        !view.code &&
+        createPortal(
+          <>
+            {!focus && (
+              <div className="tabs" role="group" aria-label="Вигляд">
+                <button type="button" aria-pressed={tab === "text"} onClick={() => setTab("text")}>Текст</button>
+                <button type="button" aria-pressed={tab === "view"} onClick={() => setTab("view")}>Перегляд</button>
+              </div>
+            )}
+            <button type="button" className="focus-toggle" aria-pressed={focus} aria-label="Режим фокусу" title={`Фокус: перегляд гортається за текстом і показує місце курсора${inTitle(binds.focus)}`} onClick={toggleFocus}>
+              <Icon name="focus" />
             </button>
-          ))}
-        </nav>
-      )}
-      <div className="flex min-h-0 flex-1 flex-col px-6 pt-2 pb-5">
-        <div className="path">
-          {crumbs.map((c, i) => (
-            <span key={i} className={i === crumbs.length - 1 ? "text-ink" : ""}>
-              {i > 0 && <span className="mx-1.5 text-line">/</span>}
-              {c}
-            </span>
-          ))}
-          {doc && (
-            <span className={`chip ml-3 ${dirty ? "chip-mark" : ""}`}>
-              {dirty ? (isNew(doc) ? "Новий файл" : "Не опубліковано") : preview?.post?.hidden ? "Чернетка" : "Опубліковано"}
-            </span>
-          )}
-          {dirty && onDiscard && (
-            <button type="button" className="link ml-3 text-sm" onClick={() => onDiscard(doc)}>
-              {isNew(doc) ? "Прибрати файл" : "Скасувати правки"}
-            </button>
-          )}
-          {!view.code && (
-            <div className="tabs ml-auto" role="group" aria-label="Вигляд">
-              <button type="button" aria-pressed={tab === "text"} onClick={() => setTab("text")}>Текст</button>
-              <button type="button" aria-pressed={tab === "view"} onClick={() => setTab("view")}>Перегляд</button>
-            </div>
-          )}
-        </div>
+          </>,
+          slots.tools,
+        )}
+      <div className="flex min-h-0 flex-1 flex-col px-6 pt-5 pb-5">
         {note && <p className={`note mb-3 ${note.bad ? "note-bad" : "note-ok"}`} role="status">{note.text}</p>}
+
+        {doc && home && <SectionPicker home={home} list={list} text={doc.text} onText={canPush ? onText : undefined} />}
 
         {error ? (
           <p className="note note-bad">{error}</p>
@@ -758,7 +865,7 @@ function Editor({
             )}
           </div>
         ) : (
-          <div className="panes" data-tab={tab} data-code={view.code || undefined}>
+          <div className="panes" data-tab={tab} data-code={view.code || undefined} data-focus={(focus && !view.code) || undefined}>
             <textarea
               ref={area}
               value={doc.text}
@@ -781,14 +888,14 @@ function Editor({
               }}
             />
             {!view.code && (
-              <section aria-label="Перегляд" className="pane-view">
+              <section ref={pane} aria-label="Перегляд" className="pane-view">
                 {preview?.error ? (
                   <p className="note note-bad">{preview.error}</p>
                 ) : preview?.post ? (
                   <article className="fade-in">
-                    {preview.post.hidden && <p className="mb-3 text-sm text-mark">Чернетка: на сайті не видно</p>}
-                    {preview.post.date && <p className="text-sm text-mute tabular-nums">{preview.post.date}</p>}
-                    <h2 className="mt-1 mb-6 text-2xl leading-snug font-semibold"><Rich text={preview.post.title} /></h2>
+                    {preview.post.hidden && <p data-part="draft" className="mb-3 text-sm text-mark">Чернетка: на сайті не видно</p>}
+                    {preview.post.date && <p data-part="date" className="text-sm text-mute tabular-nums">{preview.post.date}</p>}
+                    <h2 data-part="title" className="mt-1 mb-6 text-2xl leading-snug font-semibold"><Rich text={preview.post.title} /></h2>
                     <Blocks blocks={preview.post.blocks} />
                   </article>
                 ) : (

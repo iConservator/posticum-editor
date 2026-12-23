@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { isConflict, isNew, parentsOf, problemOf, type Doc } from "../drafts";
+import { inTitle, useBinds } from "../hotkeys";
 import type { TreeItem } from "../github";
 import { Icon } from "../ui";
 
@@ -55,6 +56,7 @@ export function Changes({
   onKeepMine: (path: string) => void;
   onPublish: () => void;
 }) {
+  const binds = useBinds();
   const { files, forced } = useMemo(() => selection(changes, skip), [changes, skip]);
   const problems = useMemo(() => new Map(changes.map((c) => [c.path, problemOf(c, items)])), [changes, items]);
   const picked = new Set(files.map((f) => f.path));
@@ -145,7 +147,7 @@ export function Changes({
                 <input className="input" value={message} placeholder={autoMessage(files)} onChange={(e) => onMessage(e.target.value)} />
               </label>
               <div className="mt-4 flex items-center gap-4">
-                <button type="submit" className="btn btn-primary" disabled={busy || !canPush || !files.length || conflicts > 0} title="Ctrl+S">
+                <button type="submit" className="btn btn-primary" disabled={busy || !canPush || !files.length || conflicts > 0} title={`Опублікувати вибране${inTitle(binds.publish)}`}>
                   {busy ? <span className="spin" aria-hidden /> : <Icon name="upload" />} {busy ? "Публікую…" : `Опублікувати ${filesLabel(files.length)}`}
                 </button>
                 <p className="text-sm text-mute">

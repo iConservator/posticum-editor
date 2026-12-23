@@ -124,9 +124,22 @@ button.repo-card:hover { border-color: color-mix(in srgb, var(--mark) 55%, var(-
 .nav-row:hover { background: var(--fill); }
 .nav-row .nav-toggle:hover { background: none; }
 .nav-action { display: grid; place-items: center; flex: none; width: 1.75rem; height: 1.75rem; margin-right: 0.25rem; border-radius: 7px; color: var(--mute); opacity: 0; cursor: pointer; transition: opacity 150ms, color 150ms, background 150ms; }
-.nav-row:hover .nav-action, .nav-action:focus-visible, .nav-action[aria-current="true"] { opacity: 1; }
+.nav-row:hover .nav-action, .nav-row:has(:focus-visible) .nav-action, .nav-action:focus-visible, .nav-action[aria-current="true"] { opacity: 1; }
 .nav-action:hover { color: var(--mark); background: var(--bg); }
 .nav-action[aria-current="true"] { color: var(--mark); }
+/* Кількість дописів стоїть на місці кнопок сторінки, тож під час наведення нічого не зсувається. */
+.nav-row { position: relative; }
+.nav-row .nav-toggle { min-width: 0; }
+.nav-count { position: absolute; right: 0.75rem; pointer-events: none; transition: opacity 150ms; }
+.nav-row:hover .nav-count, .nav-row:has(:focus-visible) .nav-count, .nav-row:has(.nav-action[aria-current="true"]) .nav-count { opacity: 0; }
+/* Новий елемент: рядок дерева, у який вписують адресу. */
+.nav-new-row { display: flex; align-items: center; min-height: 1.875rem; padding: 0 0.625rem 0 0.75rem; border-radius: 8px; font-size: 0.875rem; color: var(--mute); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); }
+.nav-new-row:focus-within { box-shadow: inset 0 0 0 1px var(--mark); }
+.nav-new-row .icon { margin-right: 0.5rem; }
+.nav-new-row input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; color: var(--ink); background: none; }
+.nav-new-row input::placeholder { color: var(--mute); opacity: 0.6; }
+.nav-section > .reveal .nav-new, .nav-new[data-folder] { margin-top: 0.125rem; }
+.nav-new p { padding: 0.25rem 0.75rem; font-size: 0.75rem; color: var(--mark); }
 /* Сторінки й дописи висять на тонкій лінії, як гілки дерева. */
 .nav-section > .reveal > div { margin-left: 1.0625rem; padding-left: 0.5rem; border-left: 1px solid var(--line); }
 .nav-product { margin-top: 0.125rem; border-radius: 10px; transition: background 200ms; }
@@ -152,7 +165,6 @@ button.repo-card:hover { border-color: color-mix(in srgb, var(--mark) 55%, var(-
 .shortcut > .icon { color: var(--mute); }
 
 /* ---------- редактор: як на сторінці /admin ---------- */
-.path { display: flex; flex-wrap: wrap; align-items: center; min-height: 2.75rem; font-size: 0.875rem; color: var(--mute); overflow-wrap: anywhere; }
 .tabs { display: flex; gap: 0.25rem; padding: 0.1875rem; border: 1px solid var(--line); border-radius: 10px; }
 .tabs button { height: 1.75rem; padding: 0 0.75rem; border-radius: 7px; font-size: 0.8125rem; color: var(--mute); cursor: pointer; transition: background 200ms, color 200ms; }
 .tabs button[aria-pressed="true"] { color: var(--ink); background: var(--fill); }
@@ -162,10 +174,11 @@ button.repo-card:hover { border-color: color-mix(in srgb, var(--mark) 55%, var(-
 .panes[data-code] { grid-template-columns: minmax(0, 1fr); }
 .panes textarea { width: 100%; height: 100%; padding: 1rem 1.25rem; resize: none; border: 1px solid var(--line); border-radius: 14px; outline: none; font: 400 0.9375rem/1.65 ui-monospace, Consolas, monospace; color: var(--ink); background: color-mix(in srgb, var(--fill) 55%, var(--bg)); transition: border-color 200ms, box-shadow 200ms; }
 .panes textarea:focus { border-color: color-mix(in srgb, var(--mark) 55%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--mark) 10%, transparent); }
-.pane-view { min-width: 0; overflow-y: auto; padding: 0.5rem 0.75rem 3rem 0.25rem; }
+.pane-view { min-width: 0; overflow-y: auto; padding: 0.5rem 0.75rem 3rem 0.625rem; }
 @media (max-width: 72rem) {
-  .panes { grid-template-columns: minmax(0, 1fr); }
-  .panes[data-tab="text"] .pane-view, .panes[data-tab="view"] textarea { display: none; }
+  .panes:not([data-focus]) { grid-template-columns: minmax(0, 1fr); }
+  .panes[data-focus] { gap: 1rem; }
+  .panes[data-tab="text"]:not([data-focus]) .pane-view, .panes[data-tab="view"]:not([data-focus]) textarea { display: none; }
   .panes[aria-busy] > :last-child { display: none; }
 }
 
@@ -204,24 +217,76 @@ button.repo-card:hover { border-color: color-mix(in srgb, var(--mark) 55%, var(-
 }
 
 /* ---------- створення й зміни ---------- */
-.dialog { width: min(30rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); margin: auto; padding: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 18px; color: var(--ink); background: var(--bg); box-shadow: 0 40px 90px -30px var(--shade); }
-.dialog[open] { animation: view-in 220ms var(--ease); }
-.dialog::backdrop { background: rgb(0 0 0 / 0.45); animation: fade-in 200ms ease-out; }
 .field { display: flex; flex-direction: column; gap: 0.375rem; font-size: 0.875rem; }
 .field > span { font-weight: 500; }
 .field .input { width: 100%; }
 .input[aria-invalid="true"] { border-color: var(--mark); }
-.segments { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.25rem; padding: 0.1875rem; border: 1px solid var(--line); border-radius: 10px; }
-.segments button { height: 2rem; border-radius: 7px; font-size: 0.875rem; color: var(--mute); cursor: pointer; transition: background 200ms, color 200ms; }
-.segments button:hover { color: var(--ink); }
-.segments button[aria-pressed="true"] { color: var(--ink); background: var(--fill); font-weight: 500; }
 .check { flex: none; width: 1rem; height: 1rem; accent-color: var(--mark); cursor: pointer; }
 .check:disabled { cursor: default; }
-/* Відкриті неопубліковані файли над редактором. */
-.filebar { display: flex; flex: none; gap: 0.25rem; padding: 0.5rem 1.5rem 0; overflow-x: auto; scrollbar-width: none; }
-.file-tab { display: inline-flex; flex: none; align-items: center; gap: 0.5rem; max-width: 16rem; height: 1.875rem; padding: 0 0.75rem; border: 1px solid var(--line); border-radius: 8px; font-size: 0.8125rem; color: var(--mute); cursor: pointer; transition: border-color 150ms, color 150ms, background 150ms; }
-.file-tab:hover { color: var(--ink); }
-.file-tab[aria-current="true"] { color: var(--ink); background: var(--fill); }
-.nav-new::before { display: none; }
-.nav-new:hover { color: var(--mark); }
+
+/* ---------- режим фокусу ---------- */
+.focus-toggle { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; border-radius: 10px; color: var(--mute); cursor: pointer; transition: background 150ms, color 150ms; }
+.focus-toggle:hover { color: var(--ink); background: var(--fill); }
+.focus-toggle[aria-pressed="true"] { color: var(--mark); background: color-mix(in srgb, var(--mark) 10%, transparent); }
+/* Тінь замість відступів: підсвічування нічого не зсуває. */
+[data-at="text"] { border-radius: 3px; background: color-mix(in srgb, var(--mark) 9%, transparent); box-shadow: 0 0 0 0.375rem color-mix(in srgb, var(--mark) 9%, transparent); }
+[data-at="media"] { outline: 2px solid var(--mark); outline-offset: 4px; border-radius: 3px; }
+::highlight(posticum-focus) { background-color: color-mix(in srgb, var(--mark) 38%, transparent); }
+
+/* ---------- гарячі клавіші ---------- */
+.dialog { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); margin: auto; padding: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 18px; color: var(--ink); background: var(--bg); box-shadow: 0 40px 90px -30px var(--shade); }
+.dialog[open] { animation: view-in 220ms var(--ease); }
+.dialog::backdrop { background: rgb(0 0 0 / 0.45); animation: fade-in 200ms ease-out; }
+.bind { display: flex; align-items: center; gap: 0.5rem; min-height: 4rem; padding: 0.625rem 0; }
+.bind + .bind { border-top: 1px solid var(--line); }
+.bind-keys { flex: none; min-width: 10rem; height: 2.25rem; padding: 0 0.75rem; border: 1px solid var(--line); border-radius: 10px; font-size: 0.8125rem; cursor: pointer; transition: border-color 150ms, color 150ms; }
+.bind-keys:hover, .bind-keys[aria-pressed="true"] { border-color: var(--mark); }
+.bind-keys[aria-pressed="true"] { color: var(--mark); }
 @media (prefers-reduced-motion: reduce) { .dialog[open], .dialog::backdrop { animation: none; } }
+
+/* ---------- шлях у хедері ---------- */
+.crumbs { display: flex; min-width: 0; align-items: center; gap: 0.25rem; }
+.crumb-part { position: relative; display: flex; min-width: 0; align-items: center; gap: 0.25rem; }
+.crumb { display: flex; min-width: 0; align-items: center; gap: 0.25rem; height: 2rem; padding: 0 0.4375rem; border-radius: 8px; font-size: 0.875rem; color: var(--mute); cursor: pointer; transition: background 150ms, color 150ms; }
+.crumb:hover, .crumb[aria-expanded="true"] { color: var(--ink); background: var(--fill); }
+.crumb[aria-current="page"] { color: var(--ink); font-weight: 500; }
+.crumb > .icon-xs { flex: none; opacity: 0.55; }
+.crumb-repo { gap: 0.5rem; max-width: 14rem; font-weight: 500; color: var(--ink); }
+/* Остання частина шляху найважливіша: спершу скорочуються попередні. */
+.crumb-part:not(:last-child) { flex-shrink: 4; }
+.crumb-menu { left: 0; right: auto; width: 15rem; max-height: min(24rem, calc(100vh - 5rem)); overflow-y: auto; transform-origin: top left; }
+.crumb-menu .menu-item[aria-current="true"] { color: var(--mark); background: var(--fill); }
+.topbar .chip { flex: none; }
+
+/* ---------- файли для коміту внизу панелі ---------- */
+.commit { flex: none; padding: 0.375rem 0.75rem; border-top: 1px solid var(--line); }
+.commit ul { max-height: min(11.25rem, 30vh); overflow-y: auto; }
+.commit-file { position: relative; }
+.commit-file > button:first-child { display: flex; align-items: center; gap: 0.5rem; width: 100%; height: 1.75rem; padding: 0 1.875rem 0 0.625rem; border-radius: 7px; font-size: 0.8125rem; text-align: left; cursor: pointer; transition: background 150ms, color 150ms; }
+.commit-file:hover > button:first-child { background: var(--fill); }
+.commit-file > button[aria-current="true"] { color: var(--mark); }
+.commit-file[data-out] { opacity: 0.5; }
+.commit-mark { flex: none; width: 1rem; text-align: center; font-family: ui-monospace, Consolas, monospace; color: var(--mark); }
+.commit-dir { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; color: var(--mute); }
+.commit-drop { position: absolute; top: 0.125rem; right: 0.125rem; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 6px; color: var(--mute); opacity: 0; cursor: pointer; transition: opacity 150ms, color 150ms; }
+.commit-file:hover .commit-drop, .commit-drop:focus-visible { opacity: 1; }
+.commit-drop:hover { color: var(--mark); }
+/* Тісно: місце дістається шляху, підписи кнопок лишаються в підказках. */
+@media (max-width: 72rem) {
+  .crumb-repo > .truncate, .topbar .brand > span, .publish > span { display: none; }
+  .publish { width: 2.25rem; padding: 0; justify-content: center; }
+  .crumb > .icon-xs { display: none; }
+  .crumb-part:not(:last-child) { min-width: 3.5rem; }
+}
+
+/* ---------- сторінка в кількох розділах ---------- */
+.picker { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin-bottom: 0.875rem; }
+.picker > :first-child { margin-right: 0.375rem; }
+.pick { display: inline-flex; align-items: center; gap: 0.375rem; height: 1.75rem; padding: 0 0.625rem; border: 1px solid var(--line); border-radius: 999px; font-size: 0.8125rem; color: var(--mute); transition: border-color 150ms, color 150ms, background 150ms; }
+button.pick:not(:disabled) { cursor: pointer; }
+button.pick:hover:not(:disabled) { border-color: var(--mark); color: var(--mark); }
+.pick[data-home] { color: var(--ink); background: var(--fill); }
+.pick[aria-pressed="true"] { color: var(--ink); border-color: color-mix(in srgb, var(--mark) 55%, var(--line)); background: color-mix(in srgb, var(--mark) 10%, transparent); }
+.pick-lost { border-style: dashed; color: var(--mark); }
+.nav-guest { color: var(--mute); }
+.nav-guest .nav-sub { max-width: 45%; padding-right: 0.125rem; }
